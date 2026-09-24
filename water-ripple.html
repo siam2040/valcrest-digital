@@ -1,0 +1,544 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Under Water — Liquid Ripple</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  html, body {
+    margin: 0;
+    padding: 0;
+    height: 100%;
+    background: #04141c;
+    overflow: hidden;
+  }
+  #hero {
+    position: relative;
+    width: 100vw;
+    height: 100vh;
+    overflow: hidden;
+  }
+  canvas#ripple-canvas {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    display: block;
+    cursor: pointer;
+  }
+  /* Real, accessible content — kept for screen readers / SEO / working
+     links. Visually hidden because the canvas draws a matching styled
+     copy that gets the ripple distortion; this element is not it. */
+  .sr-only {
+    position: absolute;
+    width: 1px; height: 1px;
+    padding: 0; margin: -1px;
+    overflow: hidden;
+    clip: rect(0,0,0,0);
+    white-space: nowrap;
+    border: 0;
+  }
+  .status-note {
+    position: absolute;
+    top: 12px;
+    left: 12px;
+    color: #fff;
+    background: rgba(0,0,0,0.55);
+    padding: 6px 10px;
+    font-size: 12px;
+    border-radius: 4px;
+    z-index: 3;
+    display: none;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  }
+  /* Invisible click targets so the credit links still work, positioned
+     to roughly match where the canvas draws them. */
+  .click-layer {
+    position: absolute;
+    inset: 0;
+    z-index: 2;
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+    pointer-events: none;
+  }
+  .click-layer .credit-links {
+    margin-bottom: 8vh;
+    font-size: 13px;
+    opacity: 0;
+    pointer-events: auto;
+  }
+  .click-layer .credit-links a { color: transparent; }
+</style>
+</head>
+<body>
+<div id="hero">
+  <canvas id="ripple-canvas"></canvas>
+
+  <div class="sr-only">
+    <h1>Under Water</h1>
+    <p>Photo by <a href="https://unsplash.com/@steve3p_0" target="_blank" rel="noopener">Steve Halama</a> on <a href="https://unsplash.com/s/photos/underwater" target="_blank" rel="noopener">Unsplash</a></p>
+  </div>
+
+  <div class="status-note" id="status-note"></div>
+</div>
+
+<script>
+/*
+  Liquid Cursor / Water Ripple Effect — full-scene version
+  ----------------------------------------------------------
+  Everything the viewer sees (photo AND the "Under Water" title / credit
+  text) is composited into ONE scene inside WebGL, so the same ripple
+  distortion applies to all of it, not just the photo:
+
+    1. The background photo is uploaded as a texture and sampled with a
+       "cover" UV transform (computed from image aspect vs canvas aspect)
+       so it fills the canvas without stretching or squashing — the same
+       math CSS background-size: cover performs.
+    2. The title + credit text are drawn onto an off-screen 2D canvas at
+       the same pixel size as the WebGL canvas, then uploaded as a second
+       texture with alpha. Because it's drawn 1:1 at canvas resolution,
+       no cover-fit math is needed for it — it already matches exactly.
+    3. A ping-ponged pair of 8-bit height-field textures simulates the
+       water surface (see FRAG_UPDATE/FRAG_DROP below).
+    4. The render pass derives a refraction offset from the height
+       field's gradient, applies that SAME offset to both the photo's
+       (cover-mapped) UV and the text layer's UV, then composites
+       text-over-photo. That's why text ripples along with the water.
+
+  A real, accessible copy of the heading/credit link lives in the DOM
+  (visually hidden) so screen readers and the working link aren't lost —
+  only the visible glyphs are canvas-drawn.
+*/
+
+(function () {
+  const canvas = document.getElementById('ripple-canvas');
+  const statusNote = document.getElementById('status-note');
+  const gl = canvas.getContext('webgl', { antialias: true, alpha: false }) ||
+             canvas.getContext('experimental-webgl');
+
+  function showStatus(msg) {
+    statusNote.textContent = msg;
+    statusNote.style.display = 'block';
+  }
+
+  if (!gl) {
+    showStatus('WebGL unavailable — showing static image.');
+    canvas.style.background = "url('https://images.unsplash.com/photo-1544551763-46a013bb70d5?auto=format&fit=crop&w=1600&q=80') center/cover";
+    return;
+  }
+
+  // Correct orientation for images/canvases uploaded as textures — without
+  // this, DOM-sourced textures render upside down in WebGL.
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+
+  // ---------- config ----------
+  const CONFIG = {
+    dropRadius: 22,
+    perturbance: 0.05,
+    resolution: 300,
+    damping: 0.992,
+    ambientInterval: 900,
+    ambientStrength: 0.5,
+    trailMinDist: 3,
+    imageURL: 'https://images.unsplash.com/photo-1544551763-46a013bb70d5?auto=format&fit=crop&w=1600&q=80',
+    titleText: 'Under Water',
+    creditText: 'Photo by Steve Halama on Unsplash'
+  };
+
+  // ---------- GL helpers ----------
+  function compileShader(type, src) {
+    const s = gl.createShader(type);
+    gl.shaderSource(s, src);
+    gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
+      console.error(gl.getShaderInfoLog(s));
+      throw new Error('Shader compile failed: ' + gl.getShaderInfoLog(s));
+    }
+    return s;
+  }
+  function createProgram(vsSrc, fsSrc) {
+    const p = gl.createProgram();
+    gl.attachShader(p, compileShader(gl.VERTEX_SHADER, vsSrc));
+    gl.attachShader(p, compileShader(gl.FRAGMENT_SHADER, fsSrc));
+    gl.linkProgram(p);
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) {
+      console.error(gl.getProgramInfoLog(p));
+      throw new Error('Program link failed: ' + gl.getProgramInfoLog(p));
+    }
+    return p;
+  }
+
+  const VERT = `
+    attribute vec2 aPos;
+    varying vec2 vUv;
+    void main() {
+      vUv = aPos * 0.5 + 0.5;
+      gl_Position = vec4(aPos, 0.0, 1.0);
+    }
+  `;
+
+  const FRAG_UPDATE = `
+    precision highp float;
+    varying vec2 vUv;
+    uniform sampler2D uTexture;
+    uniform vec2 uTexelSize;
+    uniform float uDamping;
+    float decode(float v) { return v * 2.0 - 1.0; }
+    float encode(float v) { return clamp(v * 0.5 + 0.5, 0.0, 1.0); }
+    void main() {
+      vec4 data = texture2D(uTexture, vUv);
+      float pressure = decode(data.r);
+      float pVel = decode(data.g);
+      vec2 dx = vec2(uTexelSize.x, 0.0);
+      vec2 dy = vec2(0.0, uTexelSize.y);
+      float avg = (
+        decode(texture2D(uTexture, vUv - dx).r) +
+        decode(texture2D(uTexture, vUv - dy).r) +
+        decode(texture2D(uTexture, vUv + dx).r) +
+        decode(texture2D(uTexture, vUv + dy).r)
+      ) * 0.25;
+      pVel += (avg - pressure) * 2.0;
+      pVel *= uDamping;
+      pressure += pVel;
+      pressure = clamp(pressure, -1.0, 1.0);
+      gl_FragColor = vec4(encode(pressure), encode(pVel), 0.0, 1.0);
+    }
+  `;
+
+  const FRAG_DROP = `
+    precision highp float;
+    varying vec2 vUv;
+    uniform sampler2D uTexture;
+    uniform vec2 uCenter;
+    uniform float uRadius;
+    uniform float uStrength;
+    float decode(float v) { return v * 2.0 - 1.0; }
+    float encode(float v) { return clamp(v * 0.5 + 0.5, 0.0, 1.0); }
+    void main() {
+      vec4 data = texture2D(uTexture, vUv);
+      float pressure = decode(data.r);
+      float vel = decode(data.g);
+      float dist = length(vUv - uCenter);
+      float bump = uStrength * exp(-(dist * dist) / (uRadius * uRadius * 0.18));
+      pressure = clamp(pressure - bump, -1.0, 1.0);
+      gl_FragColor = vec4(encode(pressure), encode(vel), 0.0, 1.0);
+    }
+  `;
+
+  // Renders photo (cover-fit) + text layer, both refracted by the same
+  // height-field gradient, composited together.
+  const FRAG_RENDER = `
+    precision highp float;
+    varying vec2 vUv;
+    uniform sampler2D uHeight;
+    uniform sampler2D uImage;
+    uniform sampler2D uContent;
+    uniform vec2 uTexelSize;
+    uniform float uPerturbance;
+    uniform vec2 uCoverScale;
+
+    float decode(float v) { return v * 2.0 - 1.0; }
+
+    void main() {
+      vec2 dx = vec2(uTexelSize.x, 0.0);
+      vec2 dy = vec2(0.0, uTexelSize.y);
+
+      float h  = decode(texture2D(uHeight, vUv).r);
+      float hL = decode(texture2D(uHeight, vUv - dx).r);
+      float hR = decode(texture2D(uHeight, vUv + dx).r);
+      float hD = decode(texture2D(uHeight, vUv - dy).r);
+      float hU = decode(texture2D(uHeight, vUv + dy).r);
+
+      vec2 grad = vec2(hR - hL, hU - hD);
+      vec2 offset = grad * uPerturbance;
+
+      vec2 uvDistorted = clamp(vUv + offset, 0.001, 0.999);
+
+      // cover-fit mapping into image space
+      vec2 uvImage = clamp(0.5 + (uvDistorted - 0.5) * uCoverScale, 0.001, 0.999);
+      vec3 color = texture2D(uImage, uvImage).rgb;
+
+      float highlight = clamp(grad.x * 6.0 - grad.y * 3.0, 0.0, 1.0);
+      color += highlight * 0.18;
+      color *= (0.94 + h * 0.18);
+      color = mix(color, color * vec3(0.9, 1.02, 1.08), 0.15);
+
+      // text layer, same distortion, drawn 1:1 with the canvas already
+      vec4 content = texture2D(uContent, uvDistorted);
+      color = mix(color, content.rgb, content.a);
+
+      gl_FragColor = vec4(color, 1.0);
+    }
+  `;
+
+  // ---------- geometry (full-screen quad) ----------
+  const quadBuffer = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, quadBuffer);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([
+    -1, -1,  1, -1,  -1, 1,
+    -1, 1,   1, -1,   1, 1
+  ]), gl.STATIC_DRAW);
+  function bindQuad(program) {
+    const loc = gl.getAttribLocation(program, 'aPos');
+    gl.bindBuffer(gl.ARRAY_BUFFER, quadBuffer);
+    gl.enableVertexAttribArray(loc);
+    gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+  }
+
+  const updateProgram = createProgram(VERT, FRAG_UPDATE);
+  const dropProgram = createProgram(VERT, FRAG_DROP);
+  const renderProgram = createProgram(VERT, FRAG_RENDER);
+
+  const SIM_SIZE = CONFIG.resolution;
+
+  function createSimTexture() {
+    const tex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    const initData = new Uint8Array(SIM_SIZE * SIM_SIZE * 4);
+    for (let i = 0; i < initData.length; i += 4) {
+      initData[i] = 128; initData[i + 1] = 128; initData[i + 2] = 0; initData[i + 3] = 255;
+    }
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, SIM_SIZE, SIM_SIZE, 0, gl.RGBA, gl.UNSIGNED_BYTE, initData);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    return tex;
+  }
+  function createFBO(tex) {
+    const fbo = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+    const status = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    if (status !== gl.FRAMEBUFFER_COMPLETE) {
+      console.error('Framebuffer incomplete:', status);
+      showStatus('This device cannot render the ripple simulation (framebuffer unsupported).');
+    }
+    return fbo;
+  }
+
+  let texA = createSimTexture();
+  let texB = createSimTexture();
+  let fboA = createFBO(texA);
+  let fboB = createFBO(texB);
+
+  // ---------- background image (sampled with cover-fit) ----------
+  let imageAspect = 1;
+  const imageTex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, imageTex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([10, 30, 40, 255]));
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  const img = new Image();
+  img.crossOrigin = 'anonymous';
+  img.onload = function () {
+    imageAspect = img.naturalWidth / img.naturalHeight;
+    gl.bindTexture(gl.TEXTURE_2D, imageTex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
+    updateCoverScale();
+  };
+  img.onerror = function () {
+    showStatus('Background photo failed to load (network/CORS) — ripples still work on the dark background.');
+  };
+  img.src = CONFIG.imageURL;
+
+  let coverScale = [1, 1];
+  function updateCoverScale() {
+    const canvasAspect = canvas.width / canvas.height;
+    if (imageAspect > canvasAspect) {
+      coverScale = [canvasAspect / imageAspect, 1];
+    } else {
+      coverScale = [1, imageAspect / canvasAspect];
+    }
+  }
+
+  // ---------- text layer, drawn to an off-screen 2D canvas ----------
+  const contentCanvas = document.createElement('canvas');
+  const contentCtx = contentCanvas.getContext('2d');
+  const contentTex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, contentTex);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+
+  function drawContent() {
+    const w = canvas.width, h = canvas.height;
+    if (contentCanvas.width !== w || contentCanvas.height !== h) {
+      contentCanvas.width = w;
+      contentCanvas.height = h;
+    }
+    contentCtx.clearRect(0, 0, w, h);
+
+    const dpr = w / window.innerWidth;
+    const titlePx = Math.min(Math.max(48, window.innerWidth * 0.11), 150) * dpr;
+
+    contentCtx.textAlign = 'center';
+    contentCtx.textBaseline = 'middle';
+
+    contentCtx.shadowColor = 'rgba(0,0,0,0.35)';
+    contentCtx.shadowBlur = 30 * dpr;
+    contentCtx.shadowOffsetY = 4 * dpr;
+    contentCtx.fillStyle = '#f5f7f6';
+    contentCtx.font = `400 ${titlePx}px "Playfair Display", Georgia, serif`;
+    contentCtx.fillText(CONFIG.titleText, w / 2, h / 2);
+
+    contentCtx.shadowBlur = 0;
+    contentCtx.shadowOffsetY = 0;
+    contentCtx.fillStyle = 'rgba(245,247,246,0.85)';
+    contentCtx.font = `400 ${13 * dpr}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+    contentCtx.fillText(CONFIG.creditText, w / 2, h / 2 + titlePx * 0.62 + 18 * dpr);
+
+    contentCtx.fillStyle = 'rgba(245,247,246,0.6)';
+    contentCtx.font = `400 ${12 * dpr}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+    contentCtx.fillText('MOVE YOUR CURSOR ACROSS THE WATER · TAP ON MOBILE', w / 2, h - 28 * dpr);
+
+    gl.bindTexture(gl.TEXTURE_2D, contentTex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, contentCanvas);
+  }
+
+  // draw immediately with fallback font, redraw once the web font is ready
+  if (document.fonts && document.fonts.ready) {
+    document.fonts.load('400 100px "Playfair Display"').finally(drawContent);
+  }
+
+  // ---------- resize ----------
+  function resize() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = Math.floor(window.innerWidth * dpr);
+    canvas.height = Math.floor(window.innerHeight * dpr);
+    updateCoverScale();
+    drawContent();
+  }
+  resize();
+  window.addEventListener('resize', resize);
+
+  // ---------- pointer / drop queue ----------
+  let pendingDrops = [];
+  let lastPointer = null;
+
+  function addDrop(xPx, yPx, strength, radiusPx) {
+    const uv = { x: xPx / window.innerWidth, y: 1.0 - (yPx / window.innerHeight) };
+    pendingDrops.push({ uv, radius: radiusPx / window.innerWidth, strength });
+  }
+  function pointerPos(e) {
+    const rect = canvas.getBoundingClientRect();
+    if (e.touches && e.touches.length) {
+      return { x: e.touches[0].clientX - rect.left, y: e.touches[0].clientY - rect.top };
+    }
+    return { x: e.clientX - rect.left, y: e.clientY - rect.top };
+  }
+  function handleMove(e) {
+    const p = pointerPos(e);
+    if (lastPointer) {
+      const dx = p.x - lastPointer.x, dy = p.y - lastPointer.y;
+      const dist = Math.sqrt(dx * dx + dy * dy);
+      if (dist < CONFIG.trailMinDist) return;
+      const steps = Math.min(Math.floor(dist / CONFIG.trailMinDist), 8);
+      for (let i = 1; i <= steps; i++) {
+        const t = i / steps;
+        addDrop(lastPointer.x + dx * t, lastPointer.y + dy * t, 0.4, CONFIG.dropRadius);
+      }
+    } else {
+      addDrop(p.x, p.y, 0.5, CONFIG.dropRadius * 1.2);
+    }
+    lastPointer = p;
+  }
+  canvas.addEventListener('mousemove', handleMove);
+  canvas.addEventListener('mouseleave', () => { lastPointer = null; });
+  canvas.addEventListener('touchmove', function (e) { handleMove(e); e.preventDefault(); }, { passive: false });
+  canvas.addEventListener('touchstart', function (e) {
+    const p = pointerPos(e);
+    addDrop(p.x, p.y, 0.7, CONFIG.dropRadius * 1.4);
+    lastPointer = p;
+  }, { passive: false });
+  canvas.addEventListener('click', function (e) {
+    const p = pointerPos(e);
+    addDrop(p.x, p.y, 0.9, CONFIG.dropRadius * 2.2);
+  });
+
+  function spawnAmbientRipple() {
+    const x = Math.random() * window.innerWidth;
+    const y = Math.random() * window.innerHeight;
+    addDrop(x, y, CONFIG.ambientStrength * (0.4 + Math.random() * 0.6), CONFIG.dropRadius * (1.5 + Math.random() * 1.5));
+  }
+  setInterval(spawnAmbientRipple, CONFIG.ambientInterval);
+  setTimeout(spawnAmbientRipple, 300);
+  setTimeout(spawnAmbientRipple, 900);
+  setTimeout(spawnAmbientRipple, 1500);
+
+  // ---------- render loop ----------
+  const texelSize = [1 / SIM_SIZE, 1 / SIM_SIZE];
+
+  function stepSimulation() {
+    gl.viewport(0, 0, SIM_SIZE, SIM_SIZE);
+    while (pendingDrops.length) {
+      const d = pendingDrops.shift();
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fboB);
+      gl.useProgram(dropProgram);
+      bindQuad(dropProgram);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, texA);
+      gl.uniform1i(gl.getUniformLocation(dropProgram, 'uTexture'), 0);
+      gl.uniform2f(gl.getUniformLocation(dropProgram, 'uCenter'), d.uv.x, d.uv.y);
+      gl.uniform1f(gl.getUniformLocation(dropProgram, 'uRadius'), d.radius);
+      gl.uniform1f(gl.getUniformLocation(dropProgram, 'uStrength'), d.strength);
+      gl.drawArrays(gl.TRIANGLES, 0, 6);
+      [texA, texB] = [texB, texA];
+      [fboA, fboB] = [fboB, fboA];
+    }
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fboB);
+    gl.useProgram(updateProgram);
+    bindQuad(updateProgram);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, texA);
+    gl.uniform1i(gl.getUniformLocation(updateProgram, 'uTexture'), 0);
+    gl.uniform2f(gl.getUniformLocation(updateProgram, 'uTexelSize'), texelSize[0], texelSize[1]);
+    gl.uniform1f(gl.getUniformLocation(updateProgram, 'uDamping'), CONFIG.damping);
+    gl.drawArrays(gl.TRIANGLES, 0, 6);
+    [texA, texB] = [texB, texA];
+    [fboA, fboB] = [fboB, fboA];
+  }
+
+  function renderFrame() {
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.viewport(0, 0, canvas.width, canvas.height);
+    gl.useProgram(renderProgram);
+    bindQuad(renderProgram);
+
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, texA);
+    gl.uniform1i(gl.getUniformLocation(renderProgram, 'uHeight'), 0);
+
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, imageTex);
+    gl.uniform1i(gl.getUniformLocation(renderProgram, 'uImage'), 1);
+
+    gl.activeTexture(gl.TEXTURE2);
+    gl.bindTexture(gl.TEXTURE_2D, contentTex);
+    gl.uniform1i(gl.getUniformLocation(renderProgram, 'uContent'), 2);
+
+    gl.uniform2f(gl.getUniformLocation(renderProgram, 'uTexelSize'), texelSize[0], texelSize[1]);
+    gl.uniform1f(gl.getUniformLocation(renderProgram, 'uPerturbance'), CONFIG.perturbance);
+    gl.uniform2f(gl.getUniformLocation(renderProgram, 'uCoverScale'), coverScale[0], coverScale[1]);
+
+    gl.drawArrays(gl.TRIANGLES, 0, 6);
+  }
+
+  function loop() {
+    stepSimulation();
+    renderFrame();
+    requestAnimationFrame(loop);
+  }
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
