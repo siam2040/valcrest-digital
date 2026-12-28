@@ -3,8 +3,9 @@ import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import fs from "node:fs";
 import path from "node:path";
-import { defineConfig, type Plugin, type ViteDevServer } from "vite";
+import { defineConfig, loadEnv, type Plugin, type ViteDevServer } from "vite";
 import { vitePluginManusRuntime } from "vite-plugin-manus-runtime";
+import { sendContactEmail } from "./server/contactMail";
 
 // =============================================================================
 // Manus Debug Collector - Vite Plugin
@@ -203,10 +204,62 @@ function vitePluginStorageProxy(): Plugin {
   };
 }
 
-const plugins = [react(), tailwindcss(), jsxLocPlugin(), vitePluginManusRuntime(), vitePluginManusDebugCollector(), vitePluginStorageProxy()];
+// Inject the Umami analytics script only when its env vars are configured
+function vitePluginAnalytics(): Plugin {
+  let env: Record<string, string> = {};
+  return {
+    name: "optional-analytics",
+    configResolved(config) {
+      env = loadEnv(config.mode, config.envDir || PROJECT_ROOT, "VITE_");
+    },
+    transformIndexHtml() {
+      const endpoint = env.VITE_ANALYTICS_ENDPOINT;
+      const websiteId = env.VITE_ANALYTICS_WEBSITE_ID;
+      if (!endpoint || !websiteId) return [];
+      return [
+        {
+          tag: "script",
+          attrs: { defer: true, src: `${endpoint.replace(/\/+$/, "")}/umami`, "data-website-id": websiteId },
+          injectTo: "body",
+        },
+      ];
+    },
+  };
+}
+
+function vitePluginContactApi(): Plugin {
+  return {
+    name: "contact-api-dev",
+    configureServer(server: ViteDevServer) {
+      server.middlewares.use("/api/contact", (req, res, next) => {
+        if (req.method !== "POST") return next();
+        let body = "";
+        req.on("data", (chunk) => {
+          body += chunk;
+          if (body.length > 1024 * 1024) {
+            req.destroy();
+          }
+        });
+        req.on("end", async () => {
+          try {
+            const parsed = JSON.parse(body || "{}");
+            const result = await sendContactEmail(parsed);
+            res.writeHead(result.ok ? 200 : result.status, { "Content-Type": "application/json" });
+            res.end(JSON.stringify(result));
+          } catch {
+            res.writeHead(400, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({ ok: false, error: "Invalid request payload" }));
+          }
+        });
+      });
+    },
+  };
+}
+
+const plugins = [react(), tailwindcss(), jsxLocPlugin(), vitePluginManusRuntime(), vitePluginManusDebugCollector(), vitePluginStorageProxy(), vitePluginAnalytics(), vitePluginContactApi()];
 
 export default defineConfig({
-  base: "./",
+  base: "/",
   plugins,
   resolve: {
     alias: {
