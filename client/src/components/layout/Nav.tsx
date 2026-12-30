@@ -168,7 +168,11 @@ export default function Nav() {
               {copy.nav.callPrefix}: {CONTACT.phoneDisplay}
             </a>
             <span>·</span>
-            <a href={CONTACT.instagramHref} target="_blank" rel="noreferrer" tabIndex={open ? 0 : -1}>
+            <a href={CONTACT.facebookHref} target="_blank" rel="noopener noreferrer" tabIndex={open ? 0 : -1}>
+              Facebook: {CONTACT.facebookHandle}
+            </a>
+            <span>·</span>
+            <a href={CONTACT.instagramHref} target="_blank" rel="noopener noreferrer" tabIndex={open ? 0 : -1}>
               Instagram: {CONTACT.instagramHandle}
             </a>
           </div>

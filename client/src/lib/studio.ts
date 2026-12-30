@@ -8,7 +8,10 @@ export const CONTACT = {
   whatsappHref:
     "https://wa.me/8801955719705?text=Hi%20Valcrest%20Digital%2C%20I%27d%20like%20to%20discuss%20a%20project.",
   instagramHandle: "@valcrestdigital",
-  instagramHref: "https://www.instagram.com/valcrestdigital/",
+  instagramHref: "https://www.instagram.com/valcrestdigital",
+  facebookHandle: "ValcrestDigital",
+  facebookHref: "https://www.facebook.com/ValcrestDigital",
+  address: "Borobag, Mirpur 2, Dhaka, Bangladesh",
 } as const;
 
 export const services = [
@@ -245,21 +248,9 @@ export const faqs = [
 
 export const offices = [
   {
-    city: "New York",
-    area: "Soho flagship",
-    address: ["524 Broadway, 8th Floor", "New York, NY 10012"],
-    zone: "America/New_York",
-  },
-  {
-    city: "London",
-    area: "Shoreditch lab",
-    address: ["28 Shoreditch High St", "London E1 6JJ"],
-    zone: "Europe/London",
-  },
-  {
-    city: "Tokyo",
-    area: "Shibuya node",
-    address: ["1-12-14 Jinnan, Shibuya", "Tokyo 150-0041"],
-    zone: "Asia/Tokyo",
+    city: "Dhaka",
+    area: "Bangladesh based · Working worldwide",
+    address: ["Borobag, Mirpur 2", "Dhaka, Bangladesh"],
+    zone: "Asia/Dhaka",
   },
 ];

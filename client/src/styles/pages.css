@@ -2303,8 +2303,49 @@ html[data-lang="bn"] .svc-row__title {
 
 .team {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 2.5rem clamp(1rem, 1.6vw, 1.5rem);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 2.5rem clamp(1.25rem, 3vw, 3rem);
+  max-width: 58rem;
+}
+.member__photo.member__photo--panel {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1.4rem;
+  background: linear-gradient(150deg, #0a1626, #0d2b45 55%, #0a4a63);
+  color: #7dd8f0;
+}
+.member__photo--panel .member__code {
+  color: #7dd8f0;
+  font-family: var(--font-mono);
+  font-size: clamp(3.2rem, 7vw, 5.2rem);
+  font-weight: 700;
+  letter-spacing: -0.04em;
+}
+.member__chips {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.5rem;
+  padding: 0 1.25rem;
+}
+.member__chips i {
+  font-style: normal;
+  font-size: 0.85rem;
+  padding: 0.35rem 0.85rem;
+  border: 1px solid rgba(125, 216, 240, 0.45);
+  border-radius: 999px;
+  color: #dff6fd;
+}
+.member__desc {
+  margin-top: 0.45rem;
+  line-height: 1.55;
+  color: var(--soft);
+  max-width: 26rem;
+}
+@media (max-width: 640px) {
+  .team { grid-template-columns: 1fr; }
 }
 
 .member__photo {
@@ -2391,7 +2432,7 @@ html[data-lang="bn"] .svc-row__title {
 
 .offices {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 30rem);
   gap: 2.5rem clamp(1rem, 2vw, 2rem);
 }
 
@@ -3066,4 +3107,13 @@ html[data-lang="bn"] .contact-modal__or {
   .legal-aside {
     position: static;
   }
+}
+
+/* Contact form honeypot (spam trap, hidden from people) */
+.field--honeypot {
+  position: absolute;
+  left: -9999px;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
 }

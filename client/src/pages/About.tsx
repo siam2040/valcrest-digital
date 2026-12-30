@@ -11,32 +11,22 @@ import { CONTACT } from "@/lib/studio";
 
 const TEAM = [
   {
-    name: "Julian Vance",
-    role: "Founder & Executive Creative Director",
-    roleBn: "ফাউন্ডার ও এক্সিকিউটিভ ক্রিয়েটিভ ডিরেক্টর",
-    location: "Zurich / New York",
-    image: "https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=900&q=80",
+    name: "Rakibul Islam",
+    role: "Founder & CEO",
+    roleBn: "ফাউন্ডার ও সিইও",
+    desc: "Marketing, strategy and client relationships. Rakibul is the public face of Valcrest and the first person most clients meet.",
+    descBn: "মার্কেটিং, স্ট্র্যাটেজি ও ক্লায়েন্ট সম্পর্ক। রাকিবুল ভ্যালক্রেস্টের পরিচিত মুখ এবং বেশিরভাগ ক্লায়েন্টের প্রথম যোগাযোগ।",
+    location: "Dhaka, Bangladesh",
+    image: "/assets/rakibul-islam.jpg",
   },
   {
-    name: "Elena Rostova",
-    role: "Head of Creative Engineering",
-    roleBn: "হেড অব ক্রিয়েটিভ ইঞ্জিনিয়ারিং ও অটোমেশন",
-    location: "Berlin",
-    image: "https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?auto=format&fit=crop&w=900&q=80",
-  },
-  {
-    name: "Marcus Sterling",
-    role: "Principal Brand Architect",
-    roleBn: "প্রিন্সিপাল ব্র্যান্ড আর্কিটেক্ট",
-    location: "London",
-    image: "https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=900&q=80",
-  },
-  {
-    name: "Chloe Lin",
-    role: "Senior Art Director & Motion Lead",
-    roleBn: "সিনিয়র আর্ট ডিরেক্টর ও মোশন লিড",
-    location: "Tokyo / New York",
-    image: "https://images.unsplash.com/photo-1580489944761-15a19d654956?auto=format&fit=crop&w=900&q=80",
+    name: "Siam Hossain",
+    role: "Lead Developer",
+    roleBn: "লিড ডেভেলপার",
+    desc: "Websites, e-commerce and GoHighLevel automation. Siam designs and builds every Valcrest project end to end.",
+    descBn: "ওয়েবসাইট, ই-কমার্স ও GoHighLevel অটোমেশন। সিয়াম প্রতিটি ভ্যালক্রেস্ট প্রজেক্ট শুরু থেকে শেষ পর্যন্ত তৈরি করেন।",
+    location: "Dhaka, Bangladesh",
+    image: "",
   },
 ];
 
@@ -81,8 +71,8 @@ const VALUES = {
 
 const MILESTONES = {
   en: [
-    { year: "2021", title: "Founded in Zurich", desc: "Started with a strict no-template rule and five flagship sites in the first year." },
-    { year: "2023", title: "New York & London", desc: "Opened the Soho studio and the Shoreditch lab to work closer to founders." },
+    { year: "2021", title: "The craft", desc: "Years of hands-on website work for local and international clients, with a strict no-template rule." },
+    { year: "2023", title: "Working worldwide", desc: "Building for founders and businesses in Bangladesh and abroad, fully remote." },
     { year: "2024", title: "Creative engineering", desc: "Motion and WebGL became a discipline of its own, with a dedicated team." },
     { year: "2025", title: "Automation & Commerce", desc: "Expanded into n8n AI workflows, GoHighLevel CRM systems, Shopify & WordPress." },
     { year: "2026", title: "Bangladesh & Global", desc: "Serving ambitious founders and businesses across Bangladesh and worldwide." },
@@ -159,8 +149,7 @@ export default function About() {
         </div>
       </section>
 
-      {/* Team section hidden for now */}
-      {false && (
+      {(
         <section className="section">
           <div className="section__head section__head--split">
             <div>
@@ -177,12 +166,24 @@ export default function About() {
           <div className="team">
             {TEAM.map((m, i) => (
               <figure className="member" key={m.name} data-rv="up" style={{ "--d": `${i * 90}ms` } as CSSProperties}>
-                <div className="member__photo">
-                  <img src={m.image} alt={m.name} loading="lazy" />
-                </div>
+                {m.image ? (
+                  <div className="member__photo">
+                    <img src={m.image} alt={m.name} loading="lazy" />
+                  </div>
+                ) : (
+                  <div className="member__photo member__photo--panel" aria-hidden="true">
+                    <span className="member__code">&lt;/&gt;</span>
+                    <span className="member__chips">
+                      <i>WordPress</i>
+                      <i>E-commerce</i>
+                      <i>GoHighLevel</i>
+                    </span>
+                  </div>
+                )}
                 <figcaption>
                   <b>{m.name}</b>
                   <span>{isBn ? m.roleBn : m.role}</span>
+                  <p className="member__desc">{isBn ? m.descBn : m.desc}</p>
                   <small>{m.location}</small>
                 </figcaption>
               </figure>

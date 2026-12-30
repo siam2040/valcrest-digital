@@ -1,5 +1,5 @@
 import { useEffect, useState, type CSSProperties, type FormEvent } from "react";
-import { Check, Instagram, Phone, X } from "lucide-react";
+import { Check, Facebook, Instagram, Phone, X } from "lucide-react";
 import { toast } from "sonner";
 import Btn from "@/components/fx/Btn";
 import WaterScene from "@/components/fx/WaterScene";
@@ -112,17 +112,18 @@ export default function Contact() {
       services,
       timeline,
       message: String(data.get("message") ?? ""),
+      website_url: String(data.get("website_url") ?? ""),
       lang,
     };
 
     setSending(true);
     try {
-      const res = await fetch("/api/contact", {
+      const res = await fetch("/contact.php", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       });
-      const json = (await res.json()) as { ok?: boolean; error?: string };
+      const json = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
       if (!res.ok || !json.ok) {
         throw new Error(json.error || cp.toastError);
       }
@@ -220,6 +221,11 @@ export default function Contact() {
             <textarea name="message" rows={4} required placeholder={cp.aboutPlaceholder} />
           </label>
 
+          <label className="field field--honeypot" aria-hidden="true">
+            <span>Leave this field empty</span>
+            <input name="website_url" tabIndex={-1} autoComplete="off" />
+          </label>
+
           <div className="brief__submit" data-rv="up">
             <Btn type="submit" variant="accent" size="lg" disabled={sending}>
               {sending ? cp.sendingBtn : cp.submitBtn}
@@ -246,7 +252,14 @@ export default function Contact() {
               <small>WhatsApp</small>
               {CONTACT.phoneDisplay} · {cp.instantChat}
             </a>
-            <a href={CONTACT.instagramHref} target="_blank" rel="noreferrer">
+            <a href={CONTACT.facebookHref} target="_blank" rel="noopener noreferrer">
+              <small>{cp.facebookLabel}</small>
+              <span className="contact__ig-row">
+                <Facebook size={16} />
+                facebook.com/{CONTACT.facebookHandle}
+              </span>
+            </a>
+            <a href={CONTACT.instagramHref} target="_blank" rel="noopener noreferrer">
               <small>{cp.instagramLabel}</small>
               <span className="contact__ig-row">
                 <Instagram size={16} />
